@@ -31,6 +31,10 @@ jobs:
           KEY: sb_publishable_pRIdHqwCRDPJC40oVQmKSA_w5eqfly6
         run: |
           set -euo pipefail
+          if ! command -v convert >/dev/null 2>&1 && ! command -v magick >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          fi
+          IM="$(command -v magick || command -v convert)"
           mkdir -p ads/big ads/light
           curl -sf "$SB/rest/v1/ads?select=media_path,site_media_path&status=eq.live" \
             -H "apikey: $KEY" > /tmp/ads.json
@@ -53,9 +57,9 @@ jobs:
                 ffmpeg -y -v error -i "ads/big/$f" -vf "scale=-2:1080" -c:v libx264 -preset medium -crf 27 -an -movflags +faststart "ads/light/$light" ;;
               *)
                 if [ "$mode" = "site" ]; then
-                  convert "ads/big/$f" -resize '1600x>' -quality 85 -define webp:method=6 "ads/light/$light"
+                  "$IM" "ads/big/$f" -resize '1600x>' -quality 85 -define webp:method=6 "ads/light/$light"
                 else
-                  convert "ads/big/$f" -resize 1080x608! -quality 90 -define webp:method=6 "ads/light/$light"
+                  "$IM" "ads/big/$f" -resize 1080x608! -quality 90 -define webp:method=6 "ads/light/$light"
                 fi ;;
             esac
             echo "built ads/light/$light"
