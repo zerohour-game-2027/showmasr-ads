@@ -1,0 +1,74 @@
+name: ads-light
+
+# أي إعلان جديد يترفع من تطبيق الإدارة بيوصل هنا لوحده: السكربت بيجيب الأصل من سوبابيز،
+# يعمل نسخة الموبايل الخفيفة (صور 1080x608 WebP، فيديو 1080p بدون صوت)، ويحفظ الاتنين في الريبو.
+# التطبيق والموقع بيقروا الخفيف من jsDelivr، والأصل الكبير بيفضل في سوبابيز زي ما هو.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "ads/big/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ads-light
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch new ad media and build the light versions
+        env:
+          SB: https://lxurfcqzxcszkodlatls.supabase.co
+          KEY: sb_publishable_pRIdHqwCRDPJC40oVQmKSA_w5eqfly6
+        run: |
+          set -euo pipefail
+          mkdir -p ads/big ads/light
+          curl -sf "$SB/rest/v1/ads?select=media_path,site_media_path&status=eq.live" \
+            -H "apikey: $KEY" > /tmp/ads.json
+          jq -r '.[] | .media_path // empty' /tmp/ads.json | sort -u > /tmp/app.txt
+          jq -r '.[] | .site_media_path // empty' /tmp/ads.json | sort -u > /tmp/site.txt
+          conv() {
+            f="$1"; mode="$2"
+            [ -z "$f" ] && return 0
+            base="${f%.*}"; ext="${f##*.}"
+            case "$ext" in
+              mp4|webm|mov|m4v|ogv) light="$base.mp4" ;;
+              *) light="$base.webp" ;;
+            esac
+            if [ ! -f "ads/big/$f" ]; then
+              curl -sfL "$SB/storage/v1/object/public/ads/$f" -o "ads/big/$f" || { echo "skip $f"; return 0; }
+            fi
+            if [ -f "ads/light/$light" ] && [ "ads/light/$light" -nt "ads/big/$f" ]; then return 0; fi
+            case "$ext" in
+              mp4|webm|mov|m4v|ogv)
+                ffmpeg -y -v error -i "ads/big/$f" -vf "scale=-2:1080" -c:v libx264 -preset medium -crf 27 -an -movflags +faststart "ads/light/$light" ;;
+              *)
+                if [ "$mode" = "site" ]; then
+                  convert "ads/big/$f" -resize '1600x>' -quality 85 -define webp:method=6 "ads/light/$light"
+                else
+                  convert "ads/big/$f" -resize 1080x608! -quality 90 -define webp:method=6 "ads/light/$light"
+                fi ;;
+            esac
+            echo "built ads/light/$light"
+          }
+          while IFS= read -r f; do conv "$f" app; done < /tmp/app.txt
+          while IFS= read -r f; do conv "$f" site; done < /tmp/site.txt
+
+      - name: Commit
+        run: |
+          git config user.name "ShowMasr ads bot"
+          git config user.email "ads@showmasr.com"
+          git add ads
+          if git diff --cached --quiet; then echo "nothing new"; else
+            git commit -m "ads: light versions $(date -u +%FT%TZ)"
+            git push
+          fi
